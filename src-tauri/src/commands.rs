@@ -1,9 +1,9 @@
 use std::fs;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
 use crate::{
+    autostart,
     shortcut::parse_shortcut,
     state::{AppState, Note, Settings},
     storage::{note_file, read_settings, valid_id, write_note, write_settings},
@@ -238,7 +238,7 @@ pub fn is_left_mouse_down() -> bool {
 #[tauri::command]
 pub fn get_settings(app: AppHandle) -> Settings {
     let mut s = read_settings(&app);
-    s.launch_at_login = app.autolaunch().is_enabled().unwrap_or(s.launch_at_login);
+    s.launch_at_login = autostart::is_enabled(&app).unwrap_or(s.launch_at_login);
     s
 }
 
@@ -275,14 +275,9 @@ pub fn set_settings(app: AppHandle, mut settings: Settings) -> Result<(), String
         }
     }
 
-    let auto = app.autolaunch();
-    let current_auto = auto.is_enabled().unwrap_or(false);
+    let current_auto = autostart::is_enabled(&app).unwrap_or(false);
     if settings.launch_at_login != current_auto {
-        if settings.launch_at_login {
-            auto.enable().map_err(|e| e.to_string())?;
-        } else {
-            auto.disable().map_err(|e| e.to_string())?;
-        }
+        autostart::set_enabled(&app, settings.launch_at_login)?;
     }
     if let Ok(guard) = state.autostart_item.lock() {
         if let Some(item) = guard.as_ref() {

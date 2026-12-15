@@ -1,3 +1,4 @@
+mod autostart;
 mod commands;
 mod shortcut;
 mod single_instance;

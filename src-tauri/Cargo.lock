@@ -3280,6 +3280,7 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-opener",
  "tauri-plugin-window-state",
+ "windows",
 ]
 
 [[package]]

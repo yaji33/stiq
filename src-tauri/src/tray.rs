@@ -3,16 +3,16 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Emitter, Manager,
 };
-use tauri_plugin_autostart::ManagerExt;
 
 use crate::{
+    autostart,
     state::AppState,
     storage::{read_settings, write_settings},
     windows::{create_note, open_settings_window, restore_transient_windows, show_all_notes},
 };
 
 pub fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
-    let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
+    let autostart_enabled = autostart::is_enabled(app.handle()).unwrap_or(false);
     let new_i = MenuItem::with_id(app, "new", "New note", true, None::<&str>)?;
     let show_i = MenuItem::with_id(app, "show", "Show all notes", true, None::<&str>)?;
     let autostart_i = CheckMenuItem::with_id(
@@ -52,10 +52,9 @@ pub fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                 });
             }
             "autostart" => {
-                let auto = app.autolaunch();
-                let currently = auto.is_enabled().unwrap_or(false);
+                let currently = autostart::is_enabled(app).unwrap_or(false);
                 let next = !currently;
-                let res = if next { auto.enable() } else { auto.disable() };
+                let res = autostart::set_enabled(app, next);
                 if res.is_ok() {
                     if let Ok(guard) = app.state::<AppState>().autostart_item.lock() {
                         if let Some(item) = guard.as_ref() {

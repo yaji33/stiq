@@ -24,6 +24,35 @@ fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Fields Core owns. Anything else in the file belongs to another edition.
+const NOTE_FIELDS: &[&str] = &[
+    "text", "color", "theme", "sticker", "dock_side", "undocked_bounds",
+];
+const SETTINGS_FIELDS: &[&str] = &[
+    "default_color", "default_theme", "font_size", "always_on_top", "animations",
+    "launch_at_login", "new_note_shortcut",
+];
+
+/// Serializes `value`, carrying over fields in the existing file that this
+/// edition does not know. Core and Pro share one data folder, so without this
+/// Core would drop Pro's pinned app and screenshots on every save.
+fn merge_unknown<T: serde::Serialize>(
+    existing: Option<&str>,
+    value: &T,
+    known: &[&str],
+) -> Result<serde_json::Value, String> {
+    let mut next = serde_json::to_value(value).map_err(|e| e.to_string())?;
+    let previous = existing.and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
+    if let (Some(serde_json::Value::Object(old)), Some(new)) = (previous, next.as_object_mut()) {
+        for (key, val) in old {
+            if !known.contains(&key.as_str()) {
+                new.entry(key).or_insert(val);
+            }
+        }
+    }
+    Ok(next)
+}
+
 fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -41,7 +70,9 @@ pub fn read_settings(app: &AppHandle) -> Settings {
 
 pub fn write_settings(app: &AppHandle, settings: &Settings) -> Result<(), String> {
     let path = settings_file(app)?;
-    let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
+    let existing = fs::read_to_string(&path).ok();
+    let merged = merge_unknown(existing.as_deref(), settings, SETTINGS_FIELDS)?;
+    let json = serde_json::to_string_pretty(&merged).map_err(|e| e.to_string())?;
     write_atomic(&path, &json)
 }
 
@@ -98,14 +129,58 @@ pub fn read_note(app: &AppHandle, id: &str) -> Option<Note> {
 
 pub fn write_note(app: &AppHandle, id: &str, note: &Note) -> Result<(), String> {
     let path = note_file(app, id)?;
-    let json = serde_json::to_string(note).map_err(|e| e.to_string())?;
+    let existing = fs::read_to_string(&path).ok();
+    let merged = merge_unknown(existing.as_deref(), note, NOTE_FIELDS)?;
+    let json = serde_json::to_string(&merged).map_err(|e| e.to_string())?;
     write_atomic(&path, &json)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{new_id, valid_id};
+    use super::{merge_unknown, new_id, valid_id, NOTE_FIELDS, SETTINGS_FIELDS};
+    use crate::state::{Note, Settings};
     use std::collections::HashSet;
+
+    #[test]
+    fn saving_keeps_pro_fields_but_clears_core_fields() {
+        let existing = r#"{"text":"old","color":"butter","theme":"classic","sticker":"stiq",
+            "dock_side":"left","undocked_bounds":[1,2,3,4],
+            "glue_app":"code","glue_label":"VS Code","media_ids":["a1","b2"]}"#;
+        let note = Note { text: "new".into(), ..Note::default() };
+        let merged = merge_unknown(Some(existing), &note, NOTE_FIELDS).unwrap();
+        assert_eq!(merged["text"], "new");
+        assert_eq!(merged["glue_app"], "code");
+        assert_eq!(merged["glue_label"], "VS Code");
+        assert_eq!(merged["media_ids"], serde_json::json!(["a1", "b2"]));
+        assert!(merged.get("dock_side").is_none());
+        assert!(merged.get("undocked_bounds").is_none());
+    }
+
+    #[test]
+    fn merge_survives_missing_or_broken_files() {
+        for existing in [None, Some(""), Some("{oops"), Some("[1]")] {
+            let merged = merge_unknown(existing, &Note::default(), NOTE_FIELDS).unwrap();
+            assert_eq!(merged["theme"], "classic");
+        }
+    }
+
+    #[test]
+    fn known_field_lists_match_the_structs() {
+        let note = Note {
+            dock_side: Some("left".into()),
+            undocked_bounds: Some((1, 2, 3, 4)),
+            ..Note::default()
+        };
+        let check = |value: serde_json::Value, known: &[&str]| {
+            let mut keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
+            let mut known: Vec<_> = known.iter().map(|k| k.to_string()).collect();
+            keys.sort();
+            known.sort();
+            assert_eq!(keys, known);
+        };
+        check(serde_json::to_value(note).unwrap(), NOTE_FIELDS);
+        check(serde_json::to_value(Settings::default()).unwrap(), SETTINGS_FIELDS);
+    }
 
     #[test]
     fn valid_id_rejects_traversal_and_oversized() {
