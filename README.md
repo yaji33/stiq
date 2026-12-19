@@ -1,7 +1,13 @@
 <div align="center">
   <img src="src-tauri/icons/128x128.png" width="72" height="72" alt="Stiq" />
   <h1>Stiq</h1>
-  <p>Fast, offline-first sticky notes for Windows 11.</p>
+  <p>Free, open-source sticky notes for Windows 11 that tuck onto the edge of your screen.</p>
+  <p>
+    <a href="https://stiqnotes.com"><b>Website</b></a> ·
+    <a href="https://github.com/yaji33/stiq/releases/latest"><b>Download</b></a> ·
+    <a href="https://stiqnotes.com/guide"><b>Guide</b></a> ·
+    <a href="https://stiqnotes.com/microsoft-sticky-notes-alternative"><b>Compare with Microsoft Sticky Notes</b></a>
+  </p>
   <p>
     <a href="https://github.com/yaji33/stiq/releases"><img src="https://img.shields.io/github/v/release/yaji33/stiq?style=flat&color=ebae2f" alt="Release" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/yaji33/stiq?style=flat&color=555555" alt="MIT License" /></a>
@@ -28,6 +34,10 @@
     </tr>
   </table>
 </div>
+
+## What is Stiq?
+
+Stiq is a free, offline-first sticky notes app for Windows 11. Drag a note to the left or right edge of your screen and it folds into a small sticker. Click the sticker to open the note again. Your notes stay on your PC, with no account needed.
 
 ## Features
 
