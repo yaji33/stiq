@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { dragNote } from "$lib/api/tauri";
   import type { ColorName } from "$lib/theme/colors";
   import type { ThemeName } from "$lib/theme/registry";
   import type { StickerName } from "$lib/theme/stickers";
@@ -61,7 +61,7 @@
       onrollup();
     } else {
       ondragstart?.();
-      getCurrentWindow().startDragging();
+      void dragNote();
     }
   }
 </script>

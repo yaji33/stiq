@@ -152,6 +152,8 @@ pub fn run() {
             commands::get_settings,
             commands::set_settings,
             commands::is_left_mouse_down,
+            commands::drag_note,
+            commands::prepare_resize,
             commands::open_pro_page,
             update::update_status,
             update::check_for_update,

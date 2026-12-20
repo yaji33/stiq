@@ -345,6 +345,62 @@ pub fn current_tab_tip(app: AppHandle) -> Option<TabTip> {
     app.state::<AppState>().tab_tip.lock().ok().and_then(|g| g.clone())
 }
 
+/// Starts moving a note with the mouse.
+#[tauri::command]
+pub fn drag_note(window: tauri::WebviewWindow) -> Result<(), String> {
+    clear_stuck_drag(&window);
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
+/// Call before resizing a note with the mouse.
+#[tauri::command]
+pub fn prepare_resize(window: tauri::WebviewWindow) {
+    clear_stuck_drag(&window);
+}
+
+/// The window library ignores every drag while it thinks one is running, and only forgets a drag when
+/// Windows says it ended. A quick click is over before Windows starts moving the window, so that word
+/// never comes and the note stays stuck. Saying it ourselves frees the note.
+#[cfg(windows)]
+fn clear_stuck_drag(window: &tauri::WebviewWindow) {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct GuiThreadInfo {
+        size: u32,
+        flags: u32,
+        windows: [*mut c_void; 6],
+        caret: [i32; 4],
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetWindowThreadProcessId(hwnd: *mut c_void, pid: *mut u32) -> u32;
+        fn GetGUIThreadInfo(thread: u32, info: *mut GuiThreadInfo) -> i32;
+        fn SendMessageW(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> isize;
+    }
+    const GUI_INMOVESIZE: u32 = 0x2;
+    const WM_EXITSIZEMOVE: u32 = 0x0232;
+
+    let Ok(hwnd) = window.hwnd() else { return };
+    let hwnd = hwnd.0 as *mut c_void;
+    let mut info = GuiThreadInfo {
+        size: std::mem::size_of::<GuiThreadInfo>() as u32,
+        flags: 0,
+        windows: [std::ptr::null_mut(); 6],
+        caret: [0; 4],
+    };
+    unsafe {
+        let thread = GetWindowThreadProcessId(hwnd, std::ptr::null_mut());
+        // Leave a drag that really is running alone.
+        if GetGUIThreadInfo(thread, &mut info) != 0 && info.flags & GUI_INMOVESIZE == 0 {
+            SendMessageW(hwnd, WM_EXITSIZEMOVE, 0, 0);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn clear_stuck_drag(_window: &tauri::WebviewWindow) {}
+
 #[cfg(windows)]
 #[tauri::command]
 pub fn is_left_mouse_down() -> bool {

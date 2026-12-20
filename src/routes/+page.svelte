@@ -130,7 +130,7 @@
   function startResize(dir: ResizeDir) {
     userDragging = false;
     stopDragWatcher();
-    getCurrentWindow().startResizeDragging(dir);
+    void api.prepareResize().then(() => getCurrentWindow().startResizeDragging(dir));
   }
 
   function detectEdge(
@@ -231,7 +231,7 @@
         cleanup();
         suppressTabClick = true;
         beginDrag();
-        getCurrentWindow().startDragging();
+        void api.dragNote();
       }
     }
 

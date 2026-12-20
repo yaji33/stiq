@@ -72,6 +72,9 @@ export const listTrash = () => invoke<TrashItem[]>("list_trash");
 export const restoreTrashNote = (id: string) => invoke<void>("restore_trash_note", { id });
 export const purgeTrashNote = (id: string) => invoke<void>("purge_trash_note", { id });
 export const emptyTrash = () => invoke<void>("empty_trash");
+/** Use these instead of the window's own drag calls, which can leave a note stuck. */
+export const dragNote = () => invoke<void>("drag_note");
+export const prepareResize = () => invoke<void>("prepare_resize");
 export const isLeftMouseDown = () => invoke<boolean>("is_left_mouse_down");
 
 /** Opens the Stiq Pro section of the website in the browser. */
