@@ -100,6 +100,7 @@ pub fn open_note_window(app: &AppHandle, id: &str, bring_to_front: bool) -> taur
     let label = format!("note-{id}");
     let settings = read_settings(app);
     if let Some(existing) = app.get_webview_window(&label) {
+        let _ = existing.show();
         existing.unminimize()?;
         let is_docked = app
             .state::<AppState>()
@@ -255,6 +256,41 @@ pub fn create_note(app: &AppHandle) -> Result<(), String> {
     };
     write_note(app, &id, &note)?;
     open_note_window(app, &id, true).map_err(|e| e.to_string())
+}
+
+/// Hides every open note, or brings them back if none are showing. Notes tucked into the edge stay
+/// where they are.
+pub fn toggle_all_notes(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let docked: std::collections::HashSet<String> = state
+        .docked_bounds
+        .lock()
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
+    let mut notes: Vec<(String, tauri::WebviewWindow)> = app
+        .webview_windows()
+        .into_iter()
+        .filter(|(label, _)| label.starts_with("note-") && !docked.contains(label))
+        .collect();
+    notes.sort_by(|a, b| a.0.cmp(&b.0));
+    let showing: Vec<&(String, tauri::WebviewWindow)> = notes
+        .iter()
+        .filter(|(_, win)| {
+            win.is_visible().unwrap_or(false) && !win.is_minimized().unwrap_or(false)
+        })
+        .collect();
+
+    if !showing.is_empty() {
+        for (_, win) in showing {
+            let _ = win.hide();
+        }
+        return;
+    }
+    for (label, _) in &notes {
+        if let Some(id) = label.strip_prefix("note-") {
+            let _ = open_note_window(app, id, true);
+        }
+    }
 }
 
 pub fn show_all_notes(app: &AppHandle) {

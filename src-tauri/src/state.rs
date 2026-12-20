@@ -11,6 +11,7 @@ use crate::shortcut::DEFAULT_SHORTCUT;
 #[derive(Default)]
 pub struct AppState {
     pub active_shortcut: Mutex<Option<Shortcut>>,
+    pub toggle_shortcut: Mutex<Option<Shortcut>>,
     pub autostart_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     pub focus_on_reveal: Mutex<HashSet<String>>,
     pub rolled_up: Mutex<HashMap<String, (f64, f64)>>,
@@ -82,6 +83,15 @@ impl Default for Note {
     }
 }
 
+/// A deleted note as the Trash list shows it.
+#[derive(Serialize, Clone)]
+pub struct TrashItem {
+    pub id: String,
+    pub deleted_at_ms: u64,
+    pub text: String,
+    pub color: String,
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Settings {
@@ -92,6 +102,8 @@ pub struct Settings {
     pub animations: bool,
     pub launch_at_login: bool,
     pub new_note_shortcut: String,
+    /// Shows or hides all notes. Empty until the user picks one.
+    pub toggle_notes_shortcut: String,
     pub check_updates: bool,
     pub sounds: bool,
 }
@@ -106,6 +118,7 @@ impl Default for Settings {
             animations: true,
             launch_at_login: false,
             new_note_shortcut: DEFAULT_SHORTCUT.into(),
+            toggle_notes_shortcut: String::new(),
             check_updates: true,
             sounds: true,
         }

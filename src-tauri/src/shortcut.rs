@@ -35,9 +35,24 @@ pub fn parse_shortcut(raw: &str) -> Result<Shortcut, String> {
     Ok(parsed)
 }
 
+/// For shortcuts that are off until the user picks one.
+pub fn parse_optional_shortcut(raw: &str) -> Result<Option<Shortcut>, String> {
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    parse_shortcut(raw).map(Some)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse_shortcut;
+    use super::{parse_optional_shortcut, parse_shortcut};
+
+    #[test]
+    fn optional_shortcut_can_be_off_but_not_wrong() {
+        assert!(parse_optional_shortcut("  ").is_ok_and(|s| s.is_none()));
+        assert!(parse_optional_shortcut("Ctrl+Alt+H").is_ok_and(|s| s.is_some()));
+        assert!(parse_optional_shortcut("H").is_err());
+    }
 
     #[test]
     fn parse_shortcut_validates_empty_and_modifiers() {

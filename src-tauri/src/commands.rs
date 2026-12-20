@@ -1,13 +1,19 @@
-use std::fs;
+use std::{fs, sync::Mutex};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_autostart::ManagerExt;
-use tauri_plugin_global_shortcut::GlobalShortcutExt;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 use crate::{
-    shortcut::parse_shortcut,
-    state::{free_slot, AppState, Note, Settings, TabSlot, TabTip},
-    storage::{note_file, read_settings, valid_id, write_note, write_settings},
-    windows::{attach_note_focus_listener, create_note, MIN_NOTE_HEIGHT, MIN_NOTE_WIDTH},
+    shortcut::{parse_optional_shortcut, parse_shortcut},
+    state::{free_slot, AppState, Note, Settings, TabSlot, TabTip, TrashItem},
+    storage::{
+        clear_trash, list_trash as list_trash_items, move_note_to_trash, note_file,
+        purge_trashed_note, read_settings, restore_trashed_note, valid_id, write_note,
+        write_settings,
+    },
+    windows::{
+        attach_note_focus_listener, create_note, open_note_window, MIN_NOTE_HEIGHT, MIN_NOTE_WIDTH,
+    },
 };
 
 #[tauri::command]
@@ -242,10 +248,7 @@ pub fn note_flushed(app: AppHandle, window: tauri::WebviewWindow) {
 
 #[tauri::command]
 pub fn delete_note(app: AppHandle, id: String) -> Result<(), String> {
-    let path = note_file(&app, &id)?;
-    if path.exists() {
-        fs::remove_file(&path).map_err(|e| e.to_string())?;
-    }
+    move_note_to_trash(&app, &id)?;
     let label = format!("note-{id}");
     let state = app.state::<AppState>();
     if let Ok(mut map) = state.rolled_up.lock() {
@@ -260,6 +263,34 @@ pub fn delete_note(app: AppHandle, id: String) -> Result<(), String> {
     if let Ok(mut map) = state.tab_slots.lock() {
         map.remove(&label);
     }
+    let _ = app.emit("trash-changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_trash(app: AppHandle) -> Result<Vec<TrashItem>, String> {
+    list_trash_items(&app)
+}
+
+#[tauri::command]
+pub async fn restore_trash_note(app: AppHandle, id: String) -> Result<(), String> {
+    restore_trashed_note(&app, &id)?;
+    open_note_window(&app, &id, true).map_err(|e| e.to_string())?;
+    let _ = app.emit("trash-changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn purge_trash_note(app: AppHandle, id: String) -> Result<(), String> {
+    purge_trashed_note(&app, &id)?;
+    let _ = app.emit("trash-changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn empty_trash(app: AppHandle) -> Result<(), String> {
+    clear_trash(&app)?;
+    let _ = app.emit("trash-changed", ());
     Ok(())
 }
 
@@ -336,38 +367,72 @@ pub fn get_settings(app: AppHandle) -> Settings {
     s
 }
 
+/// A shortcut, where the running app keeps it, and how the user wrote it.
+type ShortcutChange<'a> = (&'a Mutex<Option<Shortcut>>, Option<Shortcut>, &'a str);
+
+/// Switches every changed shortcut at once, or puts the old ones back if one is taken.
+fn apply_shortcuts(app: &AppHandle, changes: &[ShortcutChange]) -> Result<(), String> {
+    let keys = app.global_shortcut();
+    let mut changed = Vec::new();
+    for (slot, next, raw) in changes {
+        let before = *slot.lock().map_err(|e| e.to_string())?;
+        if before != *next {
+            changed.push((slot, before, *next, raw));
+        }
+    }
+    for (_, before, _, _) in &changed {
+        if let Some(old) = before {
+            let _ = keys.unregister(*old);
+        }
+    }
+    for (i, (_, _, next, raw)) in changed.iter().enumerate() {
+        let Some(next) = next else { continue };
+        if keys.register(*next).is_err() {
+            for (_, _, done, _) in &changed[..i] {
+                if let Some(done) = done {
+                    let _ = keys.unregister(*done);
+                }
+            }
+            for (_, before, _, _) in &changed {
+                if let Some(old) = before {
+                    let _ = keys.register(*old);
+                }
+            }
+            return Err(format!("{raw} is already used by another app."));
+        }
+    }
+    for (slot, _, next, _) in &changed {
+        if let Ok(mut guard) = slot.lock() {
+            *guard = *next;
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn set_settings(app: AppHandle, mut settings: Settings) -> Result<(), String> {
     settings.font_size = settings.font_size.clamp(10, 32);
-    let next_shortcut = parse_shortcut(&settings.new_note_shortcut)?;
-    let state = app.state::<AppState>();
-    let prev_saved = read_settings(&app);
-    let active_set = state
-        .active_shortcut
-        .lock()
-        .ok()
-        .map(|g| g.is_some())
-        .unwrap_or(false);
-
-    if active_set || settings.new_note_shortcut != prev_saved.new_note_shortcut {
-        let mut guard = state.active_shortcut.lock().map_err(|e| e.to_string())?;
-        let prev = *guard;
-        if prev != Some(next_shortcut) {
-            if let Some(old) = prev {
-                let _ = app.global_shortcut().unregister(old);
-            }
-            if app.global_shortcut().register(next_shortcut).is_err() {
-                if let Some(old) = prev {
-                    let _ = app.global_shortcut().register(old);
-                }
-                return Err(format!(
-                    "{} is already used by another app.",
-                    settings.new_note_shortcut
-                ));
-            }
-            *guard = Some(next_shortcut);
-        }
+    settings.toggle_notes_shortcut = settings.toggle_notes_shortcut.trim().to_string();
+    let next_new = parse_shortcut(&settings.new_note_shortcut)?;
+    let next_toggle = parse_optional_shortcut(&settings.toggle_notes_shortcut)?;
+    if next_toggle == Some(next_new) {
+        return Err("Already used by your other shortcut.".into());
     }
+    let state = app.state::<AppState>();
+    let saved = read_settings(&app);
+    let is_set = |slot: &Mutex<Option<Shortcut>>| slot.lock().map(|g| g.is_some()).unwrap_or(false);
+
+    // One that another app already held at startup is left alone until the user changes it.
+    let mut changes: Vec<ShortcutChange> = Vec::new();
+    if is_set(&state.active_shortcut) || settings.new_note_shortcut != saved.new_note_shortcut {
+        changes.push((&state.active_shortcut, Some(next_new), &settings.new_note_shortcut));
+    }
+    if is_set(&state.toggle_shortcut)
+        || settings.toggle_notes_shortcut != saved.toggle_notes_shortcut
+    {
+        changes.push((&state.toggle_shortcut, next_toggle, &settings.toggle_notes_shortcut));
+    }
+    apply_shortcuts(&app, &changes)?;
 
     let auto = app.autolaunch();
     let current_auto = auto.is_enabled().unwrap_or(false);
@@ -404,6 +469,6 @@ pub fn set_settings(app: AppHandle, mut settings: Settings) -> Result<(), String
 pub async fn open_pro_page(app: AppHandle) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
     app.opener()
-        .open_url("https://stiqnotes.com/#pricing", None::<&str>)
+        .open_url("https://stiqnotes.com/pro", None::<&str>)
         .map_err(|e| e.to_string())
 }

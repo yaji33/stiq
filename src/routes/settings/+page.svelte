@@ -55,18 +55,46 @@
   let updatePhase = $state<"idle" | "checking" | "installing">("idle");
   let updatePercent = $state<number | null>(null);
   let upToDate = $state(false);
-  let newNoteShortcut = $state(DEFAULT_SHORTCUT);
-  let recording = $state(false);
+  type ShortcutId = "new" | "toggle";
+  let shortcuts = $state<Record<ShortcutId, string>>({ new: DEFAULT_SHORTCUT, toggle: "" });
+  let recordingTarget = $state<ShortcutId | null>(null);
   // One message per control, so each shows up right where it happened.
   let errors = $state<Record<string, string>>({});
   let loaded = $state(false);
   let fontSaveTimer: ReturnType<typeof setTimeout> | undefined;
   let upToDateTimer: ReturnType<typeof setTimeout> | undefined;
+  let trash = $state<api.TrashItem[]>([]);
+  let confirmingEmpty = $state(false);
+  let busyEmpty = $state(false);
+  let confirmingPurge = $state<string | null>(null);
+  let emptyConfirmTimer: ReturnType<typeof setTimeout> | undefined;
+  let purgeConfirmTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const SHORTCUT_ROWS: { id: ShortcutId; title: string; hint?: string; fallback: string }[] = [
+    { id: "new", title: "New note", fallback: DEFAULT_SHORTCUT },
+    { id: "toggle", title: "Show or hide notes", hint: "Edge stickers stay put", fallback: "" },
+  ];
+
+  const PRO_EXTRAS = [
+    "15 more themes",
+    "32 more stickers, or upload your own",
+    "Pin notes to an app or browser tab",
+    "Paste images into notes",
+    "Search all notes with Quick Switcher",
+    "Export notes as Markdown",
+  ];
 
   const previewPalette = $derived(COLORS[defaultColor]);
+  const trashSummary = $derived(
+    trash.length === 0 ? "Empty" : `${trash.length} ${trash.length === 1 ? "note" : "notes"}`,
+  );
   const installText = $derived(
     updatePercent === null || updatePercent >= 100 ? "Installing…" : `Downloading… ${updatePercent}%`,
   );
+
+  // A double-click must not both ask and confirm.
+  let askedAt = 0;
+  const tooSoon = () => performance.now() - askedAt < 400;
 
   function clearError(where: string) {
     if (errors[where]) errors[where] = "";
@@ -76,10 +104,90 @@
     return typeof err === "string" && err ? err : fallback;
   }
 
+  function formatRelativeTime(ms: number): string {
+    const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+    if (diffSec < 60) return "Just now";
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h ago`;
+    const diffDay = Math.floor(diffHr / 24);
+    return `${diffDay}d ago`;
+  }
+
+  function notePreviewTitle(raw: string): string {
+    return (
+      raw
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find((line) => line.length > 0) ?? "Untitled note"
+    );
+  }
+
+  async function refreshTrash() {
+    try {
+      trash = await api.listTrash();
+    } catch {
+      trash = [];
+    }
+  }
+
+  async function handleRestore(id: string) {
+    clearError("trash");
+    try {
+      await api.restoreTrashNote(id);
+    } catch {
+      errors.trash = "Couldn't restore that note.";
+    }
+    await refreshTrash();
+  }
+
+  async function handlePurge(id: string) {
+    if (confirmingPurge === id && tooSoon()) return;
+    clearTimeout(purgeConfirmTimer);
+    if (confirmingPurge !== id) {
+      confirmingPurge = id;
+      askedAt = performance.now();
+      purgeConfirmTimer = setTimeout(() => (confirmingPurge = null), 3000);
+      return;
+    }
+    confirmingPurge = null;
+    clearError("trash");
+    try {
+      await api.purgeTrashNote(id);
+    } catch {
+      errors.trash = "Couldn't delete that note.";
+    }
+    await refreshTrash();
+  }
+
+  async function handleEmptyTrash() {
+    if (confirmingEmpty && tooSoon()) return;
+    clearTimeout(emptyConfirmTimer);
+    if (!confirmingEmpty) {
+      confirmingEmpty = true;
+      askedAt = performance.now();
+      emptyConfirmTimer = setTimeout(() => (confirmingEmpty = false), 3000);
+      return;
+    }
+    confirmingEmpty = false;
+    busyEmpty = true;
+    clearError("trash");
+    try {
+      await api.emptyTrash();
+    } catch {
+      errors.trash = "Couldn't empty the trash.";
+    } finally {
+      busyEmpty = false;
+    }
+    await refreshTrash();
+  }
+
   onMount(() => {
     let unlisten: (() => void) | undefined;
     let unlistenUpdate: (() => void) | undefined;
     let unlistenProgress: (() => void) | undefined;
+    let unlistenTrash: (() => void) | undefined;
 
     (async () => {
       const s = await api.getSettings();
@@ -93,14 +201,17 @@
       sounds = s.sounds;
       setSound(sounds);
       update = await api.updateStatus().catch(() => null);
-      newNoteShortcut = s.new_note_shortcut || DEFAULT_SHORTCUT;
+      shortcuts.new = s.new_note_shortcut || DEFAULT_SHORTCUT;
+      shortcuts.toggle = s.toggle_notes_shortcut;
+      await refreshTrash();
       loaded = true;
 
       unlisten = await listen<api.Settings>("settings-changed", (event) => {
         launchAtLogin = event.payload.launch_at_login;
         if (event.payload.new_note_shortcut) {
-          newNoteShortcut = event.payload.new_note_shortcut;
+          shortcuts.new = event.payload.new_note_shortcut;
         }
+        shortcuts.toggle = event.payload.toggle_notes_shortcut;
       });
       unlistenUpdate = await listen<api.UpdateStatus>("update-status", (event) => {
         update = event.payload;
@@ -109,14 +220,20 @@
       unlistenProgress = await listen<number | null>("update-progress", (event) => {
         updatePercent = event.payload;
       });
+      unlistenTrash = await listen("trash-changed", () => {
+        refreshTrash();
+      });
     })();
 
     return () => {
       clearTimeout(fontSaveTimer);
       clearTimeout(upToDateTimer);
+      clearTimeout(emptyConfirmTimer);
+      clearTimeout(purgeConfirmTimer);
       unlisten?.();
       unlistenUpdate?.();
       unlistenProgress?.();
+      unlistenTrash?.();
     };
   });
 
@@ -206,7 +323,8 @@
         always_on_top: alwaysOnTop,
         animations,
         launch_at_login: launchAtLogin,
-        new_note_shortcut: newNoteShortcut,
+        new_note_shortcut: shortcuts.new,
+        toggle_notes_shortcut: shortcuts.toggle,
         check_updates: checkUpdates,
         sounds,
       });
@@ -228,7 +346,7 @@
   }
 
   async function onKeyDown(e: KeyboardEvent) {
-    if (!recording) return;
+    if (!recordingTarget) return;
     e.preventDefault();
     e.stopPropagation();
 
@@ -239,7 +357,7 @@
     if (["Control", "Alt", "AltGraph", "Shift", "Meta"].includes(e.key)) return;
 
     if (!e.ctrlKey && !e.altKey && !e.metaKey) {
-      errors.shortcut = "Add Ctrl, Alt or Win.";
+      errors[recordingTarget] = "Add Ctrl, Alt or Win.";
       return;
     }
 
@@ -251,7 +369,7 @@
 
     const key = codeToKey(e.code);
     if (!key) {
-      errors.shortcut = "That key can't be used.";
+      errors[recordingTarget] = "That key can't be used.";
       return;
     }
 
@@ -262,40 +380,32 @@
       !e.metaKey &&
       ["C", "V", "X", "Z", "A", "S"].includes(key)
     ) {
-      errors.shortcut = `Ctrl+${key} is already used for editing.`;
+      errors[recordingTarget] = `Ctrl+${key} is already used for editing.`;
       return;
     }
 
-    const prev = newNoteShortcut;
-    newNoteShortcut = [...mods, key].join("+");
-    recording = false;
-    const ok = await save("shortcut");
-    if (!ok) {
-      newNoteShortcut = prev;
-    }
+    const combo = [...mods, key].join("+");
+    await setShortcut(recordingTarget, combo);
   }
 
-  async function resetShortcut() {
-    const prev = newNoteShortcut;
-    recording = false;
-    newNoteShortcut = DEFAULT_SHORTCUT;
-    const ok = await save("shortcut");
-    if (!ok) {
-      newNoteShortcut = prev;
-    }
+  async function setShortcut(target: ShortcutId, combo: string) {
+    const prev = shortcuts[target];
+    recordingTarget = null;
+    shortcuts[target] = combo;
+    if (!(await save(target))) shortcuts[target] = prev;
   }
 
-  function toggleRecording() {
-    const again = recording;
+  function toggleRecording(id: ShortcutId) {
+    const again = recordingTarget === id;
     stopRecording();
-    clearError("shortcut");
-    if (!again) recording = true;
+    clearError(id);
+    if (!again) recordingTarget = id;
   }
 
   function stopRecording() {
-    if (!recording) return;
-    clearError("shortcut");
-    recording = false;
+    if (!recordingTarget) return;
+    clearError(recordingTarget);
+    recordingTarget = null;
   }
 
   function onWindowMouseDown(e: MouseEvent) {
@@ -424,40 +534,100 @@
     </Row>
   </Section>
 
-  <Section title="Shortcut">
-    <Row title="New note" error={errors.shortcut}>
-      <div class="flex items-center gap-1" data-shortcut-recorder>
-        {#if newNoteShortcut !== DEFAULT_SHORTCUT && !recording}
+  <Section title="Shortcuts">
+    {#each SHORTCUT_ROWS as row (row.id)}
+      {@const value = shortcuts[row.id]}
+      {@const recording = recordingTarget === row.id}
+      <Row title={row.title} hint={row.hint} error={errors[row.id]}>
+        <div class="flex items-center gap-1" data-shortcut-recorder>
+          {#if value !== row.fallback && !recording}
+            <button
+              type="button"
+              onclick={() => setShortcut(row.id, row.fallback)}
+              aria-label={`${row.fallback ? "Reset" : "Turn off"} ${row.title} shortcut`}
+              use:tooltip={row.fallback ? "Reset" : "Turn off"}
+              class="flex size-7 cursor-pointer items-center justify-center rounded-md text-zinc-400 transition-colors outline-none hover:bg-zinc-800 hover:text-zinc-100 focus-visible:ring-2 focus-visible:ring-[#F5C84B]"
+            >
+              <Icon name={row.fallback ? "rotate-ccw" : "close"} size={13} />
+            </button>
+          {/if}
           <button
             type="button"
-            onclick={() => resetShortcut()}
-            aria-label="Reset New note shortcut"
-            use:tooltip={"Reset"}
-            class="flex size-7 cursor-pointer items-center justify-center rounded-md text-zinc-400 transition-colors outline-none hover:bg-zinc-800 hover:text-zinc-100 focus-visible:ring-2 focus-visible:ring-[#F5C84B]"
+            aria-label={recording
+              ? "Press the new keys, or Escape to cancel"
+              : value
+                ? `${row.title} shortcut: ${value}. Change`
+                : `Set ${row.title} shortcut`}
+            onclick={() => toggleRecording(row.id)}
+            class="flex h-7 min-w-30 cursor-pointer items-center justify-center gap-1 rounded-md border px-2 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#F5C84B] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900 {recording
+              ? 'border-[#F5C84B] bg-[#F5C84B]/10 text-[#ffdf85]'
+              : 'border-zinc-700 bg-zinc-800 text-zinc-100 hover:border-zinc-600 hover:bg-zinc-700'}"
           >
-            <Icon name="rotate-ccw" size={13} />
+            {#if recording}
+              Press keys…
+            {:else}
+              {#each value.split("+").filter(Boolean) as key, i (i)}
+                <kbd class="rounded bg-zinc-950/60 px-1.5 py-0.5 font-sans text-[11px] leading-none">{key}</kbd>
+              {:else}
+                Set
+              {/each}
+            {/if}
           </button>
-        {/if}
-        <button
-          type="button"
-          aria-label={recording
-            ? "Press the new keys, or Escape to cancel"
-            : `New note shortcut: ${newNoteShortcut}. Change`}
-          onclick={() => toggleRecording()}
-          class="flex h-7 min-w-30 cursor-pointer items-center justify-center gap-1 rounded-md border px-2 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#F5C84B] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900 {recording
-            ? 'border-[#F5C84B] bg-[#F5C84B]/10 text-[#ffdf85]'
-            : 'border-zinc-700 bg-zinc-800 text-zinc-100 hover:border-zinc-600 hover:bg-zinc-700'}"
-        >
-          {#if recording}
-            Press keys…
-          {:else}
-            {#each newNoteShortcut.split("+").filter(Boolean) as key, i (i)}
-              <kbd class="rounded bg-zinc-950/60 px-1.5 py-0.5 font-sans text-[11px] leading-none">{key}</kbd>
-            {/each}
-          {/if}
-        </button>
-      </div>
+        </div>
+      </Row>
+    {/each}
+  </Section>
+
+  <Section title="Trash">
+    <Row title="Deleted notes" hint={trashSummary} error={errors.trash}>
+      {#if trash.length > 0}
+        <Button variant={confirmingEmpty ? "danger" : "secondary"} busy={busyEmpty} onclick={handleEmptyTrash}>
+          {confirmingEmpty ? "Delete all?" : "Empty"}
+        </Button>
+      {/if}
     </Row>
+    {#if trash.length > 0}
+      <ul class="settings-scroll max-h-52 divide-y divide-zinc-800 overflow-y-auto">
+        {#each trash as item (item.id)}
+          {@const itemColor = COLORS[resolveColor(item.color)]}
+          <li class="flex items-center gap-3 px-4 py-2">
+            <span
+              class="size-2.5 shrink-0 rounded-full ring-1 ring-white/20"
+              style:background={itemColor.bar}
+              aria-hidden="true"
+            ></span>
+            <div class="min-w-0 flex-1">
+              <div class="truncate text-xs text-zinc-100">{notePreviewTitle(item.text)}</div>
+              <div class="text-[11px] text-zinc-400">{formatRelativeTime(item.deleted_at_ms)}</div>
+            </div>
+            <div class="flex shrink-0 items-center gap-1">
+              {#if confirmingPurge === item.id}
+                <Button variant="danger" onclick={() => handlePurge(item.id)}>Delete?</Button>
+              {:else}
+                <button
+                  type="button"
+                  onclick={() => handleRestore(item.id)}
+                  use:tooltip={"Restore"}
+                  aria-label="Restore note"
+                  class="flex size-7 cursor-pointer items-center justify-center rounded-md text-zinc-400 transition-colors outline-none hover:bg-zinc-800 hover:text-zinc-50 focus-visible:ring-2 focus-visible:ring-[#F5C84B]"
+                >
+                  <Icon name="rotate-ccw" size={13} />
+                </button>
+                <button
+                  type="button"
+                  onclick={() => handlePurge(item.id)}
+                  use:tooltip={"Delete forever"}
+                  aria-label="Delete forever"
+                  class="flex size-7 cursor-pointer items-center justify-center rounded-md text-zinc-400 transition-colors outline-none hover:bg-rose-500/15 hover:text-rose-300 focus-visible:ring-2 focus-visible:ring-[#F5C84B]"
+                >
+                  <Icon name="trash" size={13} />
+                </button>
+              {/if}
+            </div>
+          </li>
+        {/each}
+      </ul>
+    {/if}
   </Section>
 
   <Section title="App">
@@ -484,9 +654,20 @@
         {/if}
       </Row>
     {/if}
-    <Row title="Stiq Pro" hint="More themes, stickers and app pinning">
+  </Section>
+
+  <Section title="Stiq Pro">
+    <Row title="$6 once, for up to 3 PCs" hint="Everything in Stiq, plus:">
       <Button label="See Stiq Pro on the website" onclick={() => void api.openProPage().catch(() => {})}>See Pro</Button>
     </Row>
+    <ul class="flex flex-col gap-1.5 px-4 py-3 text-xs text-zinc-300">
+      {#each PRO_EXTRAS as extra (extra)}
+        <li class="flex items-center gap-2">
+          <span class="shrink-0 text-zinc-500" aria-hidden="true"><Icon name="check" size={13} /></span>
+          {extra}
+        </li>
+      {/each}
+    </ul>
   </Section>
 </main>
 

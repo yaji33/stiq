@@ -7,17 +7,17 @@ mod tray;
 mod update;
 mod windows;
 
-use std::fs;
+use std::{fs, sync::Mutex};
 use tauri::{Manager, RunEvent};
 use tauri_plugin_autostart::MacosLauncher;
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_window_state::{Builder as WindowStateBuilder, StateFlags};
 
 use crate::{
-    shortcut::{default_shortcut, parse_shortcut},
+    shortcut::{default_shortcut, parse_optional_shortcut, parse_shortcut},
     state::{AppState, Note},
     storage::{list_ids, new_id, note_file, read_note, read_settings, write_note},
-    windows::{create_note, open_note_window},
+    windows::{create_note, open_note_window, toggle_all_notes},
 };
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -44,19 +44,20 @@ pub fn run() {
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
                     if event.state() == ShortcutState::Pressed {
-                        let matches = app
-                            .try_state::<AppState>()
-                            .and_then(|s| {
-                                s.active_shortcut
-                                    .lock()
-                                    .ok()
-                                    .map(|g| *g == Some(*shortcut))
-                            })
-                            .unwrap_or(false);
-                        if matches {
-                            let app = app.clone();
+                        let Some(state) = app.try_state::<AppState>() else {
+                            return;
+                        };
+                        let is = |slot: &Mutex<Option<Shortcut>>| {
+                            slot.lock().map(|g| *g == Some(*shortcut)).unwrap_or(false)
+                        };
+                        let app = app.clone();
+                        if is(&state.active_shortcut) {
                             tauri::async_runtime::spawn(async move {
                                 let _ = create_note(&app);
+                            });
+                        } else if is(&state.toggle_shortcut) {
+                            tauri::async_runtime::spawn(async move {
+                                toggle_all_notes(&app);
                             });
                         }
                     }
@@ -109,6 +110,18 @@ pub fn run() {
                 }
                 Err(e) => eprintln!("could not register {}: {e}", settings.new_note_shortcut),
             }
+            if let Ok(Some(toggle)) = parse_optional_shortcut(&settings.toggle_notes_shortcut) {
+                match app.global_shortcut().register(toggle) {
+                    Ok(()) => {
+                        if let Ok(mut guard) = app.state::<AppState>().toggle_shortcut.lock() {
+                            *guard = Some(toggle);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("could not register {}: {e}", settings.toggle_notes_shortcut)
+                    }
+                }
+            }
 
             tray::setup_tray(app)?;
             update::setup(&handle)?;
@@ -132,6 +145,10 @@ pub fn run() {
             commands::current_tab_tip,
             commands::tab_tip_faded,
             commands::delete_note,
+            commands::list_trash,
+            commands::restore_trash_note,
+            commands::purge_trash_note,
+            commands::empty_trash,
             commands::get_settings,
             commands::set_settings,
             commands::is_left_mouse_down,
