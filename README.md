@@ -48,6 +48,7 @@ Stiq is a free, offline-first sticky notes app for Windows 11. Drag a note to th
 - **System tray resident**: Stays out of the way in the tray with a customizable global shortcut (`Ctrl+Alt+N` by default) and optional **Launch at login**.
 - **Smart live scratchpad**: Type `[] ` or click the title-bar checklist icon (`Ctrl+Enter`) for clickable checklists (plus a quick checklist drawer in the bottom bar), and end any calculation with `=` (e.g. `450 * 1.12 =`, `$1,200 - 10% =`) to evaluate inline with `Tab` or one-click insert & copy.
 - **Smooth window motion**: Flicker-free open/close transitions and double-click title-bar roll-up, respecting `prefers-reduced-motion` and the in-app **Animations** setting.
+- **Trash**: Deleted notes wait in Settings so you can bring them back. Stiq keeps the latest 50.
 - **Color emoji support**: Color emoji font stack across all themes plus a built-in title-bar emoji picker.
 - **Offline-first & crash-safe**: Zero accounts, zero telemetry. The only thing Stiq looks up is whether a new version is out, and you can turn that off. Notes and settings persist locally using atomic temp-file-and-rename writes.
 
@@ -58,13 +59,14 @@ Looking for more themes, custom stickers, or app-aware workflows? See everything
 - **15 Extra Themes**: Minimalist (*Swiss Grid*, *E-Ink Matte*, *Linen Card*), Tech (*IDE Buffer*, *PCB Trace*, *Telemetry HUD*), and Craft (*Frosted Glass*, *Origami Fold*, *Holo Foil*, *Neon Sign*, *Pixel Retro*, *Thermal Receipt*, *Cassette J-Card*, *Riso Print*, *Notebook*).
 - **42 Built-In Stickers + Custom Uploads**: Cozy pets & sleek bezel stickers (*Terminal Prompt*, *Matte Vinyl*, *Sleepy Fox*, *Boba Bear*, and more) plus PNG, JPG, WebP, and SVG uploads.
 - **App & Browser Tab Pinning**: Bind cheat-sheet or reference notes to specific desktop apps or active browser tabs.
-- **Image Pasting & Power Tools**: Paste or drop screenshots onto notes, search instantly with Quick Switcher (`Ctrl+Alt+K`), recover deleted notes from Trash, and export 1-click Markdown backups.
+- **Image Pasting & Power Tools**: Paste or drop screenshots onto notes, search instantly with Quick Switcher (`Ctrl+Alt+K`), and export 1-click Markdown backups.
 
 ## Controls & Shortcuts
 
 | Action | Control |
 | :--- | :--- |
 | Create and focus a new note | `Ctrl+Alt+N` *(customizable in Settings)* |
+| Show or hide all notes | Off until you pick a shortcut in Settings *(edge stickers stay put)* |
 | Roll up / expand a note | Double-click the note title bar |
 | Toggle / insert `- [ ]` checklist item | Title-bar checklist icon or `Ctrl+Enter` *(or click `[ ]` / bottom checklist pill)* |
 | Insert inline calculation result (`... =`) | `Tab` *(or click the `= result` chip in the bottom bar)* |
@@ -73,6 +75,7 @@ Looking for more themes, custom stickers, or app-aware workflows? See everything
 | Show all notes | Left-click the tray icon |
 | Tray menu | Right-click tray icon (*New note*, *Show all notes*, *Launch at login*, *Settings*, *Quit Stiq*) |
 | Delete a note | Click the trash icon twice within 3 seconds (`Delete?`) |
+| Bring back a deleted note | Settings, then **Trash** *(keeps the latest 50)* |
 | Close open picker popover | Press `Esc` or click outside |
 
 ## Data Storage
@@ -80,6 +83,7 @@ Looking for more themes, custom stickers, or app-aware workflows? See everything
 All data stays local on your machine under `%APPDATA%\com.stiq.notes\`:
 
 - `notes/<id>.json`: Each note's text, color, theme, and cozy sticker
+- `trash/<id>.json`: Deleted notes you can still bring back
 - `settings.json`: Default color/theme, font size, always-on-top, animations, launch at login, and global shortcut
 
 Writes go to a `.tmp` file first and atomically replace the target so crashes cannot corrupt saved notes.
