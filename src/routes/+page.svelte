@@ -14,7 +14,7 @@
   import { DEFAULT_THEME, THEMES, resolveTheme, type ThemeName, type ThemeSpec } from "$lib/theme/registry";
   import { DEFAULT_STICKER, resolveSticker, type StickerName } from "$lib/theme/stickers";
   import { morph } from "$lib/utils/morph";
-  import { playPull, playSnap, readySound, setSound } from "$lib/utils/sound";
+  import { playHide, playOpen, readySound, setSound } from "$lib/utils/sound";
   import { tabTip } from "$lib/utils/tabTip";
   import CozySticker from "$lib/components/ui/CozySticker.svelte";
   import SmartBar from "$lib/components/note/SmartBar.svelte";
@@ -57,7 +57,6 @@
   let tabMotion = $state<"press" | "hidden" | "pop" | null>(null);
   let dockHint = $state<"left" | "right" | null>(null);
   /** The edge a dragged note is next to, whether or not it is docked there. */
-  let heldBy: "left" | "right" | null = null;
 
   let rolling = false;
   let closing = false;
@@ -157,7 +156,6 @@
   function beginDrag() {
     userDragging = true;
     dockHint = null;
-    heldBy = dockSide;
     void readySound();
     dragStartedAt = performance.now();
     dragStartPos = null;
@@ -212,9 +210,6 @@
       return;
     }
     const hint = detectEdge(monitor, pos, size, cursor);
-    // The edge grabs a loose note, and lets go of a docked one.
-    if (hint !== heldBy && (hint || dockSide)) void playPull(hint ?? heldBy);
-    heldBy = hint;
     dockHint = dockSide ? null : hint;
   }
 
@@ -309,7 +304,7 @@
           await win.setSize(new PhysicalSize(tabW, tabH));
           if (motionOn()) await glideWindow(pos, { x: tabX, y: tabY }, 160);
           else await win.setPosition(new PhysicalPosition(tabX, tabY));
-          void playSnap(nearSide);
+          void playHide(nearSide);
           save();
         } finally {
           dockBusy = false;
@@ -572,7 +567,7 @@
         await resizeSettled(tabW, tabH, area.scale);
         popTab();
       }
-      void playSnap(side);
+      void playHide(side);
       save();
     } catch (e) {
       resetMotion();
@@ -603,7 +598,7 @@
       const peekX = dockSide === "left" ? dockWorkArea.left : dockWorkArea.right - peekW;
       const peekY = Math.max(dockWorkArea.top, Math.min(savedY, dockWorkArea.bottom - peekH));
 
-      void playPull(dockSide);
+      void playOpen(dockSide);
       await growFromTab({ x: peekX, y: peekY, width: peekW, height: peekH }, () => {
         peeking = true;
       });
@@ -732,6 +727,7 @@
         await resizeSettled(tabW, tabH, dockWorkArea.scale);
         popTab();
       }
+      void playHide(dockSide);
     } catch (e) {
       resetMotion();
       throw e;
@@ -754,7 +750,7 @@
     stopDragWatcher();
     stopPeekWatcher();
     dockBusy = true;
-    void playSnap(dockSide);
+    void playOpen(dockSide);
     try {
       const win = getCurrentWindow();
       if (peeking && undockedBounds) {
