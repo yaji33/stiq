@@ -1,6 +1,6 @@
 {
   "name": "stiq",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Fast, offline-first sticky notes for Windows 11",
   "type": "module",
   "scripts": {
